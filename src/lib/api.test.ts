@@ -1,4 +1,11 @@
-import { getGroupExpenses, updateExpense } from './api'
+import {
+  createExpense,
+  deleteExpense,
+  getGroupExpenses,
+  setGroupClosed,
+  updateExpense,
+} from './api'
+import { GroupClosedError, GroupNotFoundError } from './group-closure'
 import { prisma } from './prisma'
 import { ExpenseFormValues } from './schemas'
 
@@ -6,8 +13,14 @@ jest.mock('./prisma', () => ({
   prisma: {
     $transaction: jest.fn(),
     activity: { create: jest.fn() },
-    expense: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-    group: { findUnique: jest.fn() },
+    expense: {
+      create: jest.fn(),
+      delete: jest.fn(),
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+    },
+    group: { findUnique: jest.fn(), updateMany: jest.fn() },
     recurringExpenseLink: { findMany: jest.fn() },
   },
 }))
@@ -315,4 +328,151 @@ describe('updateExpense', () => {
       anchorDay: null,
     })
   })
+})
+
+describe('F1 Close a group: expense changes in closed and open groups', () => {
+  const closedGroup = {
+    id: 'group-1',
+    closedAt: new Date('2026-12-01T10:00:00Z'),
+    participants: [{ id: 'participant-1' }],
+  }
+  const openGroup = { ...closedGroup, closedAt: null }
+
+  const values = {
+    expenseDate: new Date(Date.UTC(2026, 11, 1)),
+    title: 'Dinner',
+    category: 0,
+    amount: 6000,
+    paidBy: 'participant-1',
+    paidFor: [{ participant: 'participant-1', shares: 1 }],
+    splitMode: 'EVENLY',
+    isReimbursement: false,
+    documents: [],
+    recurrenceRule: 'NONE',
+  } as unknown as ExpenseFormValues
+
+  const existingExpense = {
+    id: 'expense-1',
+    groupId: 'group-1',
+    title: 'Dinner',
+    recurrenceRule: 'NONE',
+    expenseDate: values.expenseDate,
+    paidFor: [],
+    documents: [],
+    recurringExpenseLink: null,
+  }
+
+  function expectNoWrites() {
+    expect(prisma.activity.create).not.toHaveBeenCalled()
+    expect(prisma.expense.create).not.toHaveBeenCalled()
+    expect(prisma.expense.update).not.toHaveBeenCalled()
+    expect(prisma.expense.delete).not.toHaveBeenCalled()
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    jest
+      .mocked(prisma.expense.findUnique)
+      .mockResolvedValue(existingExpense as never)
+  })
+
+  it('FR-02: createExpense in a closed group throws GroupClosedError and writes nothing', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(closedGroup as never)
+
+    await expect(createExpense(values, 'group-1')).rejects.toThrow(
+      GroupClosedError,
+    )
+    expectNoWrites()
+  })
+
+  it('FR-03a: updateExpense in a closed group throws GroupClosedError and writes nothing', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(closedGroup as never)
+
+    await expect(updateExpense('group-1', 'expense-1', values)).rejects.toThrow(
+      GroupClosedError,
+    )
+    expectNoWrites()
+  })
+
+  it('FR-03b: deleteExpense in a closed group throws GroupClosedError and deletes nothing', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(closedGroup as never)
+
+    await expect(deleteExpense('group-1', 'expense-1')).rejects.toThrow(
+      GroupClosedError,
+    )
+    expectNoWrites()
+  })
+
+  it('NFR-01: createExpense in an open group still logs the activity and creates the expense', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(openGroup as never)
+    jest
+      .mocked(prisma.expense.create)
+      .mockResolvedValue({ id: 'new-expense' } as never)
+
+    await createExpense(values, 'group-1', undefined, 'new-expense')
+
+    expect(prisma.activity.create).toHaveBeenCalledTimes(1)
+    expect(prisma.expense.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('NFR-01: deleteExpense in an open group still deletes the expense', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(openGroup as never)
+
+    await deleteExpense('group-1', 'expense-1')
+
+    expect(prisma.activity.create).toHaveBeenCalledTimes(1)
+    expect(prisma.expense.delete).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'expense-1' } }),
+    )
+  })
+})
+
+describe('F1 Close a group: setGroupClosed', () => {
+  beforeEach(() => jest.clearAllMocks())
+
+  it('FR-01: closing updates only an open group and sets closedAt to now', async () => {
+    jest.mocked(prisma.group.updateMany).mockResolvedValue({ count: 1 })
+
+    await setGroupClosed('group-1', true)
+
+    const { where, data } = jest.mocked(prisma.group.updateMany).mock
+      .calls[0][0]!
+    expect(where).toEqual({ id: 'group-1', closedAt: null })
+    expect(data!.closedAt).toBeInstanceOf(Date)
+    expect(prisma.group.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('FR-05: closing an already closed group is a no-op that keeps the first closedAt', async () => {
+    jest.mocked(prisma.group.updateMany).mockResolvedValue({ count: 0 })
+    jest
+      .mocked(prisma.group.findUnique)
+      .mockResolvedValue({ id: 'group-1' } as never)
+
+    await expect(setGroupClosed('group-1', true)).resolves.toBeUndefined()
+    // The single conditional update matched nothing, so closedAt is untouched.
+    expect(prisma.group.updateMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('FR-04: reopening clears closedAt', async () => {
+    jest.mocked(prisma.group.updateMany).mockResolvedValue({ count: 1 })
+
+    await setGroupClosed('group-1', false)
+
+    expect(prisma.group.updateMany).toHaveBeenCalledWith({
+      where: { id: 'group-1' },
+      data: { closedAt: null },
+    })
+  })
+
+  it.each([true, false])(
+    'FR-05: an unknown group (closed=%p) throws GroupNotFoundError',
+    async (closed) => {
+      jest.mocked(prisma.group.updateMany).mockResolvedValue({ count: 0 })
+      jest.mocked(prisma.group.findUnique).mockResolvedValue(null)
+
+      await expect(setGroupClosed('missing', closed)).rejects.toThrow(
+        GroupNotFoundError,
+      )
+    },
+  )
 })

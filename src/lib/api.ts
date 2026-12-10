@@ -4,6 +4,7 @@ import {
   RecurrenceRule,
   RecurringExpenseLink,
 } from '@/generated/prisma/client'
+import { assertGroupOpen, GroupNotFoundError } from '@/lib/group-closure'
 import { prisma } from '@/lib/prisma'
 import { randomId } from '@/lib/random'
 import { nextRecurringDate, usesAnchorDay } from '@/lib/recurrence'
@@ -44,6 +45,8 @@ export async function createExpense(
 ): Promise<Expense> {
   const group = await getGroup(groupId)
   if (!group) throw new Error(`Invalid group ID: ${groupId}`)
+  // F1: checked before any write, including the activity log entry below.
+  assertGroupOpen(group)
 
   for (const participant of [
     expenseFormValues.paidBy,
@@ -117,6 +120,11 @@ export async function deleteExpense(
   expenseId: string,
   participantId?: string,
 ) {
+  const group = await getGroup(groupId)
+  if (!group) throw new Error(`Invalid group ID: ${groupId}`)
+  // F1: checked before any write, including the activity log entry below.
+  assertGroupOpen(group)
+
   const existingExpense = await getExpense(groupId, expenseId)
   await logActivity(groupId, ActivityType.DELETE_EXPENSE, {
     participantId,
@@ -174,6 +182,26 @@ export async function restoreGroup(groupId: string, participantId?: string) {
   await logActivity(groupId, ActivityType.RESTORE_GROUP, { participantId })
 }
 
+/**
+ * Closes or reopens a group (F1). Closing only updates an open group, so
+ * closing it again keeps the original `closedAt` and is a successful no-op.
+ * Throws `GroupNotFoundError` when the group does not exist.
+ */
+export async function setGroupClosed(groupId: string, closed: boolean) {
+  const { count } = await prisma.group.updateMany({
+    where: closed ? { id: groupId, closedAt: null } : { id: groupId },
+    data: { closedAt: closed ? new Date() : null },
+  })
+  if (count > 0) return
+
+  // Nothing updated: either the group is already closed, or it does not exist.
+  const group = await prisma.group.findUnique({
+    where: { id: groupId },
+    select: { id: true },
+  })
+  if (!group) throw new GroupNotFoundError(groupId)
+}
+
 export async function getGroupExpensesParticipants(groupId: string) {
   const [payers, paidFor] = await Promise.all([
     prisma.expense.findMany({
@@ -216,6 +244,8 @@ export async function updateExpense(
 ) {
   const group = await getGroup(groupId)
   if (!group) throw new Error(`Invalid group ID: ${groupId}`)
+  // F1: checked before any write, including the activity log entry below.
+  assertGroupOpen(group)
 
   const existingExpense = await getExpense(groupId, expenseId)
   if (!existingExpense) throw new Error(`Invalid expense ID: ${expenseId}`)

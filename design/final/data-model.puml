@@ -1,0 +1,143 @@
+@startuml data-model
+' CIS 285 Final - Part A: class diagram of the EXISTING Prisma models
+' Source: prisma/schema.prisma (before the new feature is added).
+title Spliit - Data Model (prisma/schema.prisma)
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam classAttributeIconSize 0
+hide methods
+
+class Group <<model>> {
+  id : String <<PK>>
+  name : String
+  information : String? <<Text>>
+  currency : String = "$"
+  currencyCode : String?
+  createdAt : DateTime = now()
+  deleteAt : DateTime?
+}
+
+class Participant <<model>> {
+  id : String <<PK>>
+  name : String
+  groupId : String <<FK>>
+}
+
+class Category <<model>> {
+  id : Int <<PK, autoincrement>>
+  grouping : String
+  name : String
+}
+
+class Expense <<model>> {
+  id : String <<PK>>
+  groupId : String <<FK>>
+  expenseDate : DateTime <<Date>> = CURRENT_DATE
+  title : String
+  categoryId : Int <<FK>> = 0
+  amount : Int <<minor units>>
+  originalAmount : Int?
+  originalCurrency : String?
+  conversionRate : Decimal?
+  paidById : String <<FK>>
+  isReimbursement : Boolean = false
+  splitMode : SplitMode = EVENLY
+  createdAt : DateTime = now()
+  notes : String?
+  recurrenceRule : RecurrenceRule? = NONE
+  recurringExpenseLinkId : String?
+}
+
+class ExpensePaidFor <<model>> {
+  expenseId : String <<PK, FK>>
+  participantId : String <<PK, FK>>
+  shares : Int = 1
+}
+
+class ExpenseDocument <<model>> {
+  id : String <<PK>>
+  url : String
+  width : Int
+  height : Int
+  expenseId : String? <<FK>>
+}
+
+class RecurringExpenseLink <<model>> {
+  id : String <<PK>>
+  groupId : String
+  currentFrameExpenseId : String <<FK, unique>>
+  nextExpenseCreatedAt : DateTime?
+  nextExpenseDate : DateTime
+  anchorDay : Int?
+}
+
+class Activity <<model>> {
+  id : String <<PK>>
+  groupId : String <<FK>>
+  time : DateTime = now()
+  activityType : ActivityType
+  participantId : String?
+  expenseId : String?
+  data : String?
+}
+
+enum SplitMode {
+  EVENLY
+  BY_SHARES
+  BY_PERCENTAGE
+  BY_AMOUNT
+}
+
+enum RecurrenceRule {
+  NONE
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+enum ActivityType {
+  UPDATE_GROUP
+  CREATE_EXPENSE
+  UPDATE_EXPENSE
+  DELETE_EXPENSE
+  SCHEDULE_GROUP_DELETION
+  RESTORE_GROUP
+}
+
+' --- Relationships (multiplicities from the Prisma relation fields) ---
+Group "1" *-- "0..*" Participant : participants\n(onDelete: Cascade)
+Group "1" *-- "0..*" Expense : expenses\n(onDelete: Cascade)
+Group "1" *-- "0..*" Activity : activities\n(onDelete: Cascade)
+
+Participant "1" -- "0..*" Expense : paidBy / expensesPaidBy\n(onDelete: Cascade)
+Expense "1" *-- "1..*" ExpensePaidFor : paidFor\n(onDelete: Cascade)
+Participant "1" -- "0..*" ExpensePaidFor : expensesPaidFor\n(onDelete: Cascade)
+
+Category "0..1" -- "0..*" Expense : category
+Expense "0..1" o-- "0..*" ExpenseDocument : documents
+Expense "1" -- "0..1" RecurringExpenseLink : currentFrameExpense\n(onDelete: Cascade)
+
+Expense ..> SplitMode
+Expense ..> RecurrenceRule
+Activity ..> ActivityType
+
+note right of ExpensePaidFor
+  Join table between Expense and
+  Participant (composite key).
+  shares meaning depends on
+  Expense.splitMode.
+end note
+
+note bottom of Activity
+  participantId and expenseId are plain
+  strings, not foreign keys, so the log
+  survives deleted expenses.
+end note
+
+note bottom of RecurringExpenseLink
+  groupId is a plain string (indexed),
+  not a relation to Group.
+end note
+@enduml

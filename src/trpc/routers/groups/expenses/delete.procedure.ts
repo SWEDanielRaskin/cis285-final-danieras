@@ -1,4 +1,5 @@
 import { deleteExpense } from '@/lib/api'
+import { rethrowGroupClosureError } from '@/trpc/group-closure-errors'
 import { baseProcedure } from '@/trpc/init'
 import { z } from 'zod'
 
@@ -11,6 +12,10 @@ export const deleteGroupExpenseProcedure = baseProcedure
     }),
   )
   .mutation(async ({ input: { expenseId, groupId, participantId } }) => {
-    await deleteExpense(groupId, expenseId, participantId)
+    try {
+      await deleteExpense(groupId, expenseId, participantId)
+    } catch (error) {
+      rethrowGroupClosureError(error)
+    }
     return {}
   })

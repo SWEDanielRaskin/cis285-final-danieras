@@ -1,3 +1,37 @@
+# CIS 285 Final Project
+
+**Student:** Daniel Raskin (danieras) · **Feature:** F1 Close a group
+
+A group can be closed, for example when a trip is over, so its expenses can no longer be changed. While a group is closed:
+- the server rejects creating, editing and deleting its expenses with a `FORBIDDEN` error, and the expense forms show the message in a toast;
+- every page of the group shows a red **Closed** banner with a **Reopen group** button.
+
+The Settings tab has a **Close group** / **Reopen group** button as well.
+
+### How to try it
+
+1. Create a Codespace on `main` and wait for setup to finish, about 5–10 minutes. Setup applies the migrations and runs `npm run seed:demo`, which creates the demo group.
+2. In the **Ports** tab, open port **3000**.
+3. Go to **`/groups/final-demo`**. The "Final demo" group (Alice, Bob and Charlie, with three expenses) starts **closed**, so the banner appears on every tab.
+4. Click **+** to add an expense, fill it in and click **Create**. The server rejects it, a red toast says "This group is closed. Reopen it to change expenses.", and the form keeps its input. Opening an existing expense and clicking **Save** or **Delete** gives the same toast.
+5. Click **Reopen group** on the banner. The banner disappears, and adding an expense now works.
+6. On the **Settings** tab, use **Close group** to close the group again.
+
+Run `npm run seed:demo` at any time to reset the demo group. Run `npm test` and `npm run check-types` for the checks.
+
+### Links
+
+- Feature plan, requirements and test results: [docs/final/feature-plan.md](docs/final/feature-plan.md)
+- Pull request: [#1 F1: Close a group](https://github.com/SWEDanielRaskin/cis285-final-danieras/pull/1)
+- Diagrams: [design/final/](design/final/) (`architecture.puml`, `data-model.puml`, `sequence.puml`)
+- AI log: [AI_LOG.md](AI_LOG.md)
+
+### Credit
+
+This project is built on **[Spliit](https://github.com/spliit-app/spliit)** by Sebastien Castiel and contributors, an open-source alternative to Splitwise released under the MIT License (see [LICENSE](LICENSE)). It started from the course's template copy of Spliit. Everything except the F1 feature and the files listed above is the original Spliit code.
+
+---
+
 # CIS 285 Final Project Starter (Spliit)
 
 This repository is the **starter template** for the CIS 285 Software Engineering Tools final project at the University of Michigan–Dearborn. It contains [Spliit](https://github.com/spliit-app/spliit) (MIT License, by Sebastien Castiel and contributors), copied from upstream commit [`f293974`](https://github.com/spliit-app/spliit/commit/f293974bb3f0da063c1ced76a4abeb48eddee1e3) (Nov 12, 2026), plus a dev container set up for GitHub Codespaces.
