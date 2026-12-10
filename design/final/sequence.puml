@@ -1,0 +1,118 @@
+@startuml sequence
+' CIS 285 Final - Part B: sequence diagram for feature F1 "Close a group"
+title F1 Close a group - close, rejected expense changes, reopen (UI -> tRPC -> Prisma)
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+autonumber
+
+actor User
+participant "EditGroup / ClosedGroupNotice\n(React, browser)" as UI
+participant "CreateExpenseForm /\nEditExpenseForm\n(React, browser)" as Form
+participant "tRPC client\nsrc/trpc/client.tsx" as Client
+participant "/api/trpc route\n+ appRouter" as Route
+participant "groups.setClosed\nsetClosed.procedure.ts" as SetClosed
+participant "groups.expenses.create\ncreate.procedure.ts" as Create
+participant "groups.expenses.update\nupdate.procedure.ts" as Update
+participant "groups.expenses.delete\ndelete.procedure.ts" as Delete
+participant "src/lib/api.ts" as Api
+participant "src/lib/group-closure.ts" as Closure
+database "PostgreSQL\n(via Prisma)" as DB
+
+== FR-01 / FR-05: close the group ==
+User -> UI : click "Close group" (Settings tab)
+UI -> Client : groups.setClosed.mutate({ groupId, closed: true })
+Client -> Route : POST /api/trpc/groups.setClosed
+Route -> SetClosed : zod input check\n{ groupId: string.min(1), closed: boolean }
+alt input invalid (FR-05)
+  SetClosed --> Client : BAD_REQUEST (nothing changed)
+else input valid
+  SetClosed -> Api : setGroupClosed(groupId, true)
+  Api -> DB : UPDATE "Group" SET "closedAt" = now()\nWHERE id = ? AND "closedAt" IS NULL
+  alt 1 row updated
+    Api --> SetClosed : ok
+    SetClosed --> Client : {}
+    Client -> Client : invalidate groups.* (refetch groups.get)
+    UI --> User : "Closed" banner on every group page
+  else 0 rows: already closed
+    Api -> DB : SELECT "Group" WHERE id = ?
+    DB --> Api : existing group
+    Api --> SetClosed : ok (first closedAt kept)
+    SetClosed --> Client : {}
+    Client -> Client : invalidate groups.* (refetch groups.get)
+    UI --> User : "Closed" banner on every group page
+  else 0 rows: no such group (FR-05)
+    Api -> DB : SELECT "Group" WHERE id = ?
+    DB --> Api : no group
+    Api --> SetClosed : throw
+    SetClosed --> Client : NOT_FOUND (nothing changed)
+  end
+end
+
+== FR-02: try to add an expense to the closed group ==
+User -> Form : fill in and submit new expense
+Form -> Form : zodResolver(expenseFormSchema)\n(client-side check)
+Form -> Client : groups.expenses.create.mutate(...)
+Client -> Route : POST /api/trpc/groups.expenses.create
+Route -> Create : zod input check (expenseFormSchema)
+Create -> Api : createExpense(values, groupId, ...)
+Api -> DB : SELECT "Group" (+ participants)
+DB --> Api : group with closedAt set
+Api -> Closure : assertGroupOpen(group)
+Closure --> Api : throw GroupClosedError
+note right of Api
+  Checked before any write: no Expense,
+  ExpensePaidFor, ExpenseDocument,
+  RecurringExpenseLink or Activity row.
+end note
+Api --> Create : GroupClosedError
+Create --> Client : TRPCError FORBIDDEN\n"This group is closed..."
+Client --> Form : rejected mutation
+Form --> User : error toast; form input kept
+
+== FR-03 (a): try to edit an expense ==
+User -> Form : change and save existing expense
+Form -> Client : groups.expenses.update.mutate(...)
+Client -> Route : POST /api/trpc/groups.expenses.update
+Route -> Update : zod input check
+Update -> Api : updateExpense(groupId, expenseId, values, ...)
+Api -> DB : SELECT "Group" (+ participants)
+DB --> Api : group with closedAt set
+Api -> Closure : assertGroupOpen(group)
+Closure --> Api : throw GroupClosedError
+Api --> Update : GroupClosedError (expense unchanged)
+Update --> Client : TRPCError FORBIDDEN
+Client --> Form : rejected mutation
+Form --> User : error toast; form input kept
+
+== FR-03 (b): try to delete an expense ==
+User -> Form : click Delete and confirm
+Form -> Client : groups.expenses.delete.mutate(...)
+Client -> Route : POST /api/trpc/groups.expenses.delete
+Route -> Delete : zod input check
+Delete -> Api : deleteExpense(groupId, expenseId, ...)
+Api -> DB : SELECT "Group"
+DB --> Api : group with closedAt set
+Api -> Closure : assertGroupOpen(group)
+Closure --> Api : throw GroupClosedError
+Api --> Delete : GroupClosedError (expense still exists)
+Delete --> Client : TRPCError FORBIDDEN
+Client --> Form : rejected mutation
+Form --> User : error toast
+
+== FR-04: reopen ==
+alt reopen from the banner
+  User -> UI : click "Reopen group" (ClosedGroupNotice)
+else reopen from Settings
+  User -> UI : click "Reopen group" (EditGroup)
+end
+UI -> Client : groups.setClosed.mutate({ groupId, closed: false })
+Client -> Route : POST /api/trpc/groups.setClosed
+Route -> SetClosed : zod input check
+SetClosed -> Api : setGroupClosed(groupId, false)
+Api -> DB : UPDATE "Group" SET "closedAt" = NULL WHERE id = ?
+DB --> Api : 1 row
+SetClosed --> Client : {}
+Client -> Client : invalidate groups.* (refetch groups.get)
+UI --> User : banner removed; expenses can be\ncreated, edited and deleted again
+@enduml

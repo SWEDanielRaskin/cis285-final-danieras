@@ -1,0 +1,92 @@
+@startuml architecture
+' CIS 285 Final - Part A: component diagram of the EXISTING Spliit system
+' (reverse-engineered from the code before the new feature is added).
+title Spliit - Component Diagram (existing system)
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam packageStyle rectangle
+left to right direction
+
+actor "User" as user
+
+node "Web browser" as browser {
+  package "Client components ('use client')\nsrc/app/**, src/components/" as client {
+    [Pages and forms\ne.g. expenses/create-expense-form.tsx,\nexpenses/expense-form.tsx,\nstats/page.client.tsx] as clientPages
+    [Shared and shadcn/ui components\nsrc/components/, src/components/ui/] as uiKit
+    [tRPC React client\nsrc/trpc/client.tsx\n(React Query + superjson)] as trpcClient
+  }
+}
+
+node "Next.js server (npm run dev, port 3000)" as server {
+  package "Next.js App Router - server side\nsrc/app/" as appServer {
+    component "Server components\ne.g. groups/[groupId]/layout.tsx,\nexpenses/page.tsx" as serverPages
+    [cached-functions.ts\n(React cache of getGroup)] as cachedFns
+    [Server actions\nreceipt and category extraction\n(create-from-receipt-button-actions.ts,\ncomponents/expense-form-actions.tsx)] as serverActions
+    component "Route handlers\napi/trpc/[trpc]/route.ts,\nexpenses/export/csv|json,\napi/s3-upload, api/cron, api/health" as routes
+  }
+
+  package "tRPC API layer\nsrc/trpc/" as trpcLayer {
+    [init.ts\n(baseProcedure, createTRPCRouter)] as trpcInit
+    [routers/_app.ts\n(appRouter: groups, categories)] as appRouter
+    [groups router\ncreate, get, getDetails, list, update,\ndelete, restore + sub-routers:\nexpenses, balances, stats, activities] as groupsRouter
+    [categories router\nlist] as categoriesRouter
+  }
+
+  package "Shared logic\nsrc/lib/" as lib {
+    [schemas.ts\n(zod: groupFormSchema,\nexpenseFormSchema)] as schemas
+    [api.ts\n(data access: createExpense,\ngetGroup, updateExpense,\nlogActivity, ...)] as api
+    [Domain calculations\nbalances.ts, shares.ts, totals.ts,\nmonthly-spending.ts, recurrence.ts,\ncurrency.ts] as domain
+    [prisma.ts\n(PrismaClient + PrismaPg adapter)] as prismaClient
+  }
+
+  [next-intl\nsrc/i18n/request.ts +\nmessages/en-US.json] as i18n
+  [Generated Prisma client\nsrc/generated/prisma/\n(from prisma/schema.prisma)] as generated
+}
+
+database "PostgreSQL\n(db container, port 5432;\nschema from prisma/migrations/)" as db
+
+cloud "Optional external services\n(off unless env vars set)" as external {
+  [S3 bucket\n(receipt images)] as s3
+  [OpenAI API\n(receipt scan, category guess)] as openai
+}
+
+user --> clientPages : uses
+clientPages --> uiKit
+clientPages --> trpcClient : useQuery / useMutation
+clientPages ..> schemas : client-side validation\n(zodResolver)
+clientPages ..> serverActions : calls
+
+trpcClient --> routes : HTTP POST/GET /api/trpc\n(batched, superjson)
+routes --> appRouter : fetchRequestHandler
+appRouter --> groupsRouter
+appRouter --> categoriesRouter
+groupsRouter ..> trpcInit
+categoriesRouter ..> trpcInit
+groupsRouter --> schemas : .input(zod) validation
+groupsRouter --> api
+groupsRouter --> domain
+categoriesRouter --> api
+
+serverPages --> cachedFns
+cachedFns --> api
+serverPages --> i18n
+clientPages --> i18n : useTranslations
+routes --> api : export / cron
+routes --> s3 : presigned upload
+serverActions --> api
+serverActions --> openai
+
+api --> domain : recurrence.ts
+domain ..> generated : types and enums only\n(pure functions, no DB access)
+api --> prismaClient
+prismaClient --> generated
+prismaClient --> db : SQL (pg driver adapter)
+
+note bottom of trpcLayer
+  Each procedure is one *.procedure.ts file.
+  Inputs are validated with zod on the server
+  before any database call.
+end note
+@enduml
