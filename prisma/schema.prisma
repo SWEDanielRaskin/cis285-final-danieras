@@ -24,6 +24,9 @@ model Group {
   activities   Activity[]
   createdAt    DateTime      @default(now())
   deleteAt     DateTime?
+  // Null while the group is open. While set, the server refuses to create,
+  // edit or delete the group's expenses (CIS 285 final, feature F1).
+  closedAt     DateTime?
 }
 
 model Participant {

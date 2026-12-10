@@ -1,8 +1,10 @@
 'use client'
 
+import { useToast } from '@/components/ui/use-toast'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
 import { randomId } from '@/lib/random'
 import { trpc } from '@/trpc/client'
+import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { ExpenseForm } from './expense-form'
@@ -31,6 +33,8 @@ export function CreateExpenseForm({
 
   const utils = trpc.useUtils()
   const router = useRouter()
+  const { toast } = useToast()
+  const t = useTranslations('ClosedGroup')
 
   if (!group || !categories) return null
 
@@ -52,7 +56,14 @@ export function CreateExpenseForm({
           // been lost; retrying with the same id would then collide with it
           // rather than create anything.
           setExpenseId(randomId())
-          throw error
+          // F1: show the server's reason (for example a closed group) and keep
+          // the form and its input on screen.
+          toast({
+            title: t('ExpenseErrorToast.title'),
+            description: error instanceof Error ? error.message : undefined,
+            variant: 'destructive',
+          })
+          return
         }
         utils.groups.expenses.invalidate()
         utils.groups.stats.invalidate()

@@ -54,6 +54,7 @@ A **Group** owns its **Participants**, **Expenses** and **Activity** log entries
 | `src/trpc/routers/groups/setClosed.procedure.ts` | *(new)* | `groups.setClosed` procedure |
 | `src/trpc/routers/groups/setClosed.procedure.test.ts` | *(new)* | Input validation and error codes through `appRouter.createCaller`, with `src/lib/api` mocked |
 | `src/trpc/routers/groups/index.ts` | Registers the group procedures | Register `setClosed` |
+| `src/trpc/group-closure-errors.ts` | *(new, added during implementation)* | Maps `GroupClosedError` to `FORBIDDEN` and `GroupNotFoundError` to `NOT_FOUND`, so all four procedures share one mapping |
 | `src/trpc/routers/groups/expenses/{create,update,delete}.procedure.ts` | Create, update and delete one expense | Turn `GroupClosedError` into `TRPCError` `FORBIDDEN` |
 | `src/app/groups/[groupId]/closed-group-notice.tsx` | *(new)* | "Closed" banner with a "Reopen group" button. Reads the group from `useCurrentGroup()` |
 | `src/app/groups/[groupId]/closed-group-notice.test.tsx` | *(new)* | Component test with Testing Library, which the repository already uses in `form.test.tsx` |
@@ -168,4 +169,23 @@ The plan was reviewed by **ChatGPT** on 2026-12-10. It rated the first draft 8/1
 
 ## 6. Test results
 
-*To be filled in after implementation (Step 4).*
+Run in the Codespace on `feature/danieras-final`, 2026-12-10.
+
+| Check | Result |
+|---|---|
+| `npm test`: 48 suites, 562 tests (each suite runs in two timezones) | **Pass** |
+| `npm run check-types` | **Pass** |
+| `npm run lint` (exit code 0; only warnings, all in pre-existing code) | **Pass** |
+| `npm run check-formatting` | **Pass** |
+| `npx prisma migrate status`: 29 migrations, database up to date | **Pass** |
+| `npm run seed:demo`, run twice in a row: one closed `final-demo` group with 3 participants, 3 expenses and 9 shares | **Pass** |
+
+| Requirement | How it was tested | Result |
+|---|---|---|
+| FR-01 Close | Unit: `setGroupClosed(id, true)` updates only an open group and sets a date (`api.test.ts`); the banner renders with its date and a Reopen button (`closed-group-notice.test.tsx`). API: `groups.setClosed {closed: true}` returns OK and `closedAt` is set in the database. | **Pass** |
+| FR-02 Reject new expenses | Unit: `createExpense` on a closed group throws `GroupClosedError` with no `activity.create` or `expense.create` call (`api.test.ts`). API: `groups.expenses.create` on `final-demo` returns `FORBIDDEN` "This group is closed. Reopen it to change expenses."; the database still has 3 expenses and 0 activity rows. | **Pass** |
+| FR-03 Reject edit and delete | Unit: `updateExpense` (a) and `deleteExpense` (b) on a closed group each throw with no writes (`api.test.ts`). API: `groups.expenses.update` and `groups.expenses.delete` each return `FORBIDDEN`; the expense is unchanged and still exists | **Pass** |
+| FR-04 Reopen | Unit: `setGroupClosed(id, false)` clears `closedAt` (`api.test.ts`); the banner's Reopen button calls `setClosed {closed: false}` and refetches (`closed-group-notice.test.tsx`). API: reopen returns OK, `closedAt` is null in the database, and a new expense is then created (4 expenses, 1 activity row). | **Pass** |
+| FR-05 Input validation | Unit: empty, missing and non-string `groupId`, `closed: "true"` and a missing `closed` give `BAD_REQUEST` without calling the data layer; an unknown group gives `NOT_FOUND`; closing twice keeps the first date (`setClosed.procedure.test.ts`, `api.test.ts`). API: the same `BAD_REQUEST` and `NOT_FOUND` responses from the running server; closing twice leaves `closedAt` unchanged | **Pass** |
+| Manual browser checks (FR-01 to FR-04) | On `/groups/final-demo`: the banner on every tab; Reopen from the banner; Close and Reopen from Settings; the create, edit and delete forms show the error toast and keep their input while closed; adding an expense works after reopening | **Pass** (checked by Daniel in the Codespace browser) |
+| NFR-01 Existing features | All 510 original Jest tests still pass. New unit tests: `createExpense` and `deleteExpense` in an open group still write. All seven group pages (`/groups/final-demo`, expenses, create expense, edit, balances, stats, activity) return HTTP 200 | **Pass** |
