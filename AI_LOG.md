@@ -47,3 +47,10 @@ Problems found and fixed during implementation:
 - Jest could not load `src/trpc/init.ts`, because superjson is ESM-only. The procedure test therefore mocks `init.ts` with a plain tRPC instance and still runs the real zod input and error mapping. `jest.mock()` paths had to be relative, because SWC only rewrites `@/` in imports.
 - The banner test failed in the Auckland timezone project, because 12:00 UTC is already the next day there. The test now uses a time that is the same date in both timezones.
 - The AI ran an end-to-end check against the live server with `curl` (each rejected request, the input errors, closing twice, reopening, then creating an expense) and checked the row counts in PostgreSQL.
+
+## Step 4: Test and deliver
+
+| Prompt (summary) | What the AI did | My check |
+|---|---|---|
+| "Start Step 4. Do part 1, then tell me how to make the pull request." | Re-ran `npm test` (562 passed) and `npm run check-types` (passed) on the pushed commit, and confirmed the Test results table in the plan. Wrote the PR title and description, including the test results. Suggested opening the PR before merging, so the README section could link to it. | Created PR #1 from `feature/danieras-final` into `main` myself. |
+| "Here's the PR link." | Added the "CIS 285 Final Project" section at the top of `README.md`: my name, the feature, the steps to try it at `/groups/final-demo`, links to the plan, PR, diagrams and AI log, and the credit to Spliit (MIT). | Read the README section and committed it to the PR branch. |
